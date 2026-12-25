@@ -26,6 +26,7 @@
 #ifdef __QNXNTO__
 #include <spawn.h>
 #include <devctl.h>
+#include <sys/mman.h>
 #include <sys/procfs.h>
 #endif
 
@@ -872,6 +873,34 @@ static int cpu_read(CpuTimes *t)
     return cpu_of("/proc/self/as", 0, &t->app);
 }
 
+/* RAM in KB: free in the CIC, and mapped by this process alone (libraries' code and the screen left out). 0 = unknown. */
+static void ram_read(unsigned long *spare, unsigned long *own)
+{
+#ifdef __QNXNTO__
+    static procfs_mapinfo map[384];
+    struct stat st;
+    int fd, n = 0, i;
+    *spare = stat("/proc", &st) == 0 ? (unsigned long)(st.st_size / 1024) : 0;
+    *own = 0;
+    fd = open("/proc/self/as", O_RDONLY);
+    if (fd < 0) return;
+    if (devctl(fd, DCMD_PROC_MAPINFO, map, sizeof map, &n) == EOK) {
+        if (n > (int)(sizeof map / sizeof *map)) n = sizeof map / sizeof *map;
+        for (i = 0; i < n; ++i)
+            if ((map[i].flags & MAP_ANON) || (map[i].flags & (MAP_PRIVATE | MAP_PHYS)) == MAP_PRIVATE)
+                *own += (unsigned long)(map[i].size / 1024u);
+    }
+    close(fd);
+#else
+    long pages = 0, resident = 0;
+    FILE *f = fopen("/proc/self/statm", "r");
+    *spare = *own = 0;
+    if (!f) return;
+    if (fscanf(f, "%ld %ld", &pages, &resident) == 2) *own = (unsigned long)resident * (unsigned long)(sysconf(_SC_PAGESIZE) / 1024);
+    fclose(f);
+#endif
+}
+
 static unsigned per_mille(Nano now, Nano before, Nano wall)
 { return now > before ? (unsigned)((now - before) * 1000u / wall) : 0u; }
 
@@ -897,14 +926,17 @@ static void perf_check(uint32_t now)
         Nano wall = t.wall - perf.t.wall;
         unsigned idle = per_mille(t.idle, perf.t.idle, wall), kernel = per_mille(t.kernel, perf.t.kernel, wall);
         unsigned own = per_mille(t.app, perf.t.app, wall), job = per_mille(t.job, perf.t.job, wall);
-        char cic[64] = "";
+        unsigned long spare, ram;
+        char cic[64] = "", left[32] = "";
 #ifdef __QNXNTO__
         snprintf(cic, sizeof cic, "CIC %u%%, kernel %u.%u%%, ", idle >= 1000u ? 0u : (1000u - idle) / 10u, kernel / 10u, kernel % 10u);
 #else
         (void)idle; (void)kernel;
 #endif
-        cfw_log("cpu: %sapp %u.%u%% (its job %u.%u%%); %u turns, %u ms each, longest %u ms", cic, own / 10u, own % 10u,
-                job / 10u, job % 10u, (unsigned)perf.frames, (unsigned)(perf.frames ? perf.ms / perf.frames : 0u), (unsigned)perf.most);
+        ram_read(&spare, &ram);
+        if (spare) snprintf(left, sizeof left, ", %lu MB free in the CIC", spare / 1024u);
+        cfw_log("cpu: %sapp %u.%u%% (its job %u.%u%%); %u turns, %u ms each, longest %u ms; ram: app %lu KB%s", cic, own / 10u, own % 10u,
+                job / 10u, job % 10u, (unsigned)perf.frames, (unsigned)(perf.frames ? perf.ms / perf.frames : 0u), (unsigned)perf.most, ram, left);
     }
     memset(&perf, 0, sizeof perf);
     perf.t = t;

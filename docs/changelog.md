@@ -7,7 +7,9 @@ The version text is `CF_VERSION_TEXT` in [runtime.c](../src/runtime/runtime.c). 
 ## 0.12.1 — what an app costs
 
 - With Logging on, the log of an isolated app that is on the screen has a `cpu:` line every 5 s: how busy the CIC is, the kernel,
-  the app and its job, and how long the turns of the app took.
+  the app and its job, how long the turns of the app took, the RAM of the app and what the CIC has left.
+- The graphics provider no longer writes surfaces, buffers and pixel values to the log on every opening. Failures and the chosen
+  `overlay path:` stay.
 
 ## 0.12.0 — isolated apps with diagnosis and BMW pages
 

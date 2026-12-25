@@ -75,7 +75,7 @@ class IsolationTests(unittest.TestCase):
             self.assertEqual(events.count('open'), events.count('close') + 1)
             self.assertNotIn('BAD', events)
             told = ''.join(p.read_text(errors='replace') for p in (t / 'logs').rglob('plugin.log*'))
-            self.assertRegex(told, r'cpu: app \d+\.\d% \(its job \d+\.\d%\); \d+ turns, \d+ ms each')
+            self.assertRegex(told, r'cpu: app \d+\.\d% \(its job \d+\.\d%\); \d+ turns, \d+ ms each, longest \d+ ms; ram: app [1-9]\d* KB')
 
 
 if __name__ == '__main__':
