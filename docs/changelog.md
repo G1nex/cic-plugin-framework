@@ -4,6 +4,11 @@ The version text is `CF_VERSION_TEXT` in [runtime.c](../src/runtime/runtime.c). 
 `plugin.ini` (`min_framework`) is compared with `CF_FRAMEWORK_ABI`. Both are independent from the major ABIs of the
 [runtime](../include/cicfw/runtime.h) and the [module](../include/cicfw/module.h) contracts, which are still V1.
 
+## 0.12.1 — what an app costs
+
+- With Logging on, the log of an isolated app that is on the screen has a `cpu:` line every 5 s: how busy the CIC is, the kernel,
+  the app and its job, and how long the turns of the app took.
+
 ## 0.12.0 — isolated apps with diagnosis and BMW pages
 
 - An isolated app can ask every ECU to identify itself at once (`cfw_car_identify_all`), open the connection to the car
