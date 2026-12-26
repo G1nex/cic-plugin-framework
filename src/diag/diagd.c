@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/time.h>
+#include <time.h>
 
 #define MAX_CLIENTS 12
 #define MAX_JOBS    MAX_CLIENTS /* a client has one request at a time */
@@ -24,6 +25,9 @@
 #define RELEASE_MS  15000u /* idle time before the MOIP session is given back */
 #define EXIT_MS     60000u
 #define PENDING_MS  5000u
+#ifndef STALL_MS
+#define STALL_MS 30000u /* an ECU that keeps asking for time does not hold the others longer */
+#endif
 /* Pace, counted from the end of the previous request. */
 #define GAP_MS      10u    /* always: leaves room for the CIC's own messages */
 #define BACK_GAP_MS 100u   /* between two in background */
@@ -61,6 +65,9 @@ typedef struct {
 
 static pthread_mutex_t mx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t work = PTHREAD_COND_INITIALIZER, done = PTHREAD_COND_INITIALIZER;
+#ifndef _WIN32
+static clockid_t work_clock = CLOCK_REALTIME;
+#endif
 static Job jobs[MAX_JOBS];
 static Stored cache[MAX_CACHE];
 static unsigned long next_order, next_client;
@@ -195,11 +202,12 @@ static int exchange(CicFwMoip *m, unsigned target, const unsigned char *req, uns
                     Answer *a, CicFwDiagFrame *f)
 {
     int ident = cf_ident(req, n);
-    cicfw_u32 deadline;
+    cicfw_u32 deadline, sent;
     unsigned guard;
     a->nrc = 0;
     if (cicfw_moip_send(m, target, m->tester, req, n, cicfw_clock_ms() + 1000u)) goto lost;
-    deadline = cicfw_clock_ms() + timeout;
+    sent = cicfw_clock_ms();
+    deadline = sent + timeout;
     for (guard = 0; guard < 256u; ++guard) {
         int r = cicfw_moip_receive(m, f, deadline);
         if (!r) break;
@@ -211,7 +219,11 @@ static int exchange(CicFwMoip *m, unsigned target, const unsigned char *req, uns
         if (r < 0) goto lost;
         if (f->source != target || f->target != m->tester || !f->size) continue;
         if (f->size == 3u && f->bytes[0] == 0x7f && f->bytes[1] == req[0]) {
-            if (f->bytes[2] == 0x78) { deadline = cicfw_clock_ms() + PENDING_MS; continue; }
+            if (f->bytes[2] == 0x78) {
+                if (cicfw_clock_ms() - sent >= STALL_MS) break;
+                deadline = cicfw_clock_ms() + PENDING_MS;
+                continue;
+            }
             a->nrc = f->bytes[2];
         } else if (!echoes(req, f)) continue;
         heard = 1;
@@ -297,7 +309,8 @@ static void run(CicFwMoip *m, const Job *j, Answer *a)
         if (a->result) break;
         if (defines(req)) owner[target] = 0;
         a->result = exchange(m, target, req, j->key[at], j->timeout, a, &f);
-        if (defines(req) && (a->result == 0 || a->result == 1)) owner[target] = j->client;
+        /* Refused or only cleared: what the block has may be from somebody else. */
+        if (defines(req) && !a->result && !clears_block(req, j->key[at])) owner[target] = j->client;
         if (a->result == 1 && clears_block(req, j->key[at]) && at + 1u + j->key[at] < j->size) continue;
         if (a->result) break;
     }
@@ -310,10 +323,16 @@ static void run(CicFwMoip *m, const Job *j, Answer *a)
 static void wait_ms(pthread_cond_t *c, unsigned ms)
 {
     struct timespec t;
+#ifdef _WIN32
     struct timeval now;
     gettimeofday(&now, 0);
-    t.tv_sec = now.tv_sec + (long)(ms / 1000u);
-    t.tv_nsec = now.tv_usec * 1000L + (long)(ms % 1000u) * 1000000L;
+    t.tv_sec = now.tv_sec;
+    t.tv_nsec = now.tv_usec * 1000L;
+#else
+    clock_gettime(work_clock, &t);
+#endif
+    t.tv_sec += (long)(ms / 1000u);
+    t.tv_nsec += (long)(ms % 1000u) * 1000000L;
     if (t.tv_nsec >= 1000000000L) { t.tv_nsec -= 1000000000L; ++t.tv_sec; }
     pthread_cond_timedwait(c, &mx, &t);
 }
@@ -359,7 +378,7 @@ static void *worker(void *arg)
         int waiting;
         Job *j = next_job(&waiting);
         if (!j && waiting) {
-            /* Not a timed wait: that one follows the date, which the CIC changes. */
+            /* Not a timed wait: that one may follow the date, which the CIC changes. */
             pthread_mutex_unlock(&mx);
             cf_nap(NAP_MS);
             pthread_mutex_lock(&mx);
@@ -543,6 +562,13 @@ int main(int argc, char **argv)
     if (WSAStartup(MAKEWORD(2, 2), &ws)) return 1;
 #else
     int one = 1;
+    pthread_condattr_t steady;
+    /* The date may go back an hour, and the car would stay taken for as long. */
+    if (!pthread_condattr_init(&steady)) {
+        if (!pthread_condattr_setclock(&steady, CLOCK_MONOTONIC) && !pthread_cond_init(&work, &steady))
+            work_clock = CLOCK_MONOTONIC;
+        pthread_condattr_destroy(&steady);
+    }
     signal(SIGPIPE, SIG_IGN);
     signal(SIGHUP, SIG_IGN);
 #endif

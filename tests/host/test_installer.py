@@ -479,15 +479,28 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(first, 141, log)
         self.assertIn('UP_TO_DATE_NO_REBOOT', log)
 
+    def fill_connector_ids(self):
+        for i in range(138, 255, 16):
+            self.plugin('P%d' % i, i)
+
+    def files(self):
+        return {p: p.read_bytes() for root in (self.hdd, self.efs, self.t / 'hbuser') for p in root.rglob('*') if p.is_file()}
+
     def test_connector_ids_with_a_profile_plugin_and_no_free_range(self):
         self.plugin('Hdd', 154, self.alt)
         first, log = self.install_2009()
         self.assertEqual(first, 155, log)
-        for i in range(138, 255, 16):
-            self.plugin('P%d' % i, i)
-        first, log = self.install_2009()
-        self.assertEqual(first, 138, log)
+        self.fill_connector_ids()
+        (self.usb / 'CFW/runtime.so').write_bytes(b'rt2')
+        (self.usb / 'CFW/CFW.so').write_bytes(b'so2')
+        before = self.files()
+        (self.t / 'mount.log').unlink()
+        rc, log = self.run_installer()
+        self.assertEqual(rc, 86, log)
         self.assertIn('CONNECTOR_NO_FREE_RANGE', log)
+        self.assertNotIn('INSTALLED_REBOOTING', log)
+        self.assertEqual(self.files(), before)
+        self.assertFalse((self.t / 'mount.log').exists())
 
     def test_connector_txt_wins_and_newer_builds_only_list(self):
         self.plugin('CarPlay', 137)
@@ -673,6 +686,52 @@ class InstallerTests(unittest.TestCase):
         self.assertIn('p ERR ERROR 87', slog)
         self.assertIn('restore', slog)
         self.assertIn('SPLASH_RESTORED', (self.usb / 'CFWINSTALL.TXT').read_text())
+
+    def test_interrupted_worker_closes_the_flash(self):
+        script, app = self.prepare_worker()
+        (self.flash.parent / 'R00/R00.manifest').chmod(0o666)
+        shutil.rmtree(self.flash.parent / 'R00')
+        slots = self.hdd / 'menu/slots.sh'
+        text = slots.read_text()
+        self.assertEqual(text.count('\n  OK=1\n'), 1)
+        slots.write_text(text.replace('\n  OK=1\n', '\n  exit 143\n'), newline='\n')
+        (self.t / 'mount.log').unlink()
+        r = subprocess.run([BASH, script.as_posix(), 'install', app.as_posix(), 'demo', '1'], cwd=self.hdd)
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(self.mounts(), ['-uw', '-ur'])
+        self.assertFalse((self.hdd / 'pkg.lock').exists())
+
+    def mounts(self):
+        return [line.split()[1] for line in (self.t / 'mount.log').read_text().splitlines()]
+
+    def test_uninstall_opens_the_flash_once(self):
+        rc, log = self.run_installer()
+        self.assertEqual(rc, 0, log)
+        (self.t / 'mount.log').unlink()
+        (self.usb / 'CFW/uninstall').write_text('')
+        rc, log = self.run_installer()
+        self.assertEqual(rc, 0, log)
+        self.assertIn('FLASH_REMOVED', log)
+        self.assertIn('SLOT_REMOVED R15', log)
+        self.assertEqual(self.mounts(), ['-uw', '-ur'])
+
+    def test_interrupted_while_the_flash_is_open(self):
+        text = self.script.read_text()
+        cut = 'mkdir -p "$TARGET" || OK=0'
+        self.assertEqual(text.count(cut), 1)
+        self.script.write_text(text.replace(cut, 'kill -TERM $$; ' + cut), newline='\n')
+        rc, log = self.run_installer()
+        self.assertEqual(rc, 143, log)
+        self.assertIn('FLASH_CLOSED', log)
+        self.assertEqual(self.mounts(), ['-uw', '-ur'])
+
+    def test_stick_with_another_number(self):
+        text = self.script.read_text()
+        text = text.replace('USB="%s"' % self.usb.as_posix(), 'USB="%s/none"' % self.t.as_posix(), 1)
+        self.script.write_text(text.replace('/fs/usb1', '"%s"' % self.usb.as_posix(), 1), newline='\n')
+        rc, log = self.run_installer()
+        self.assertEqual(rc, 0, log)
+        self.assertIn('PLUGIN_INSTALLED', log)
 
     def test_no_payload_does_nothing(self):
         shutil.rmtree(self.usb / 'CFW')

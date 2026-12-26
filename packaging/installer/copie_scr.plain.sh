@@ -26,6 +26,10 @@ PATH=/bin:/usr/bin:/sbin:/usr/sbin:/opt/bin:/mnt/EFS_RO/opt/bin:/mnt/EFS_RO/bin:
 export PATH
 umask 022
 USB=/fs/usb0
+# Algunas unidades montan el USB en otro sitio: vale la carpeta de este script.
+for U in "${0%/*}" "$USB" /fs/usb1 /fs/usb2 /mnt/usb0 /mnt/usb1 /fs/umass0 /fs/umass1 /mnt/umass*; do
+ if [ -d "$U/CFW" ]; then USB=$U; break; fi
+done
 PAY="$USB/CFW"
 LOG="$USB/CFWINSTALL.TXT"
 DIR=/mnt/hbdebug/cicfw
@@ -120,8 +124,21 @@ splash_end() {
  rm -f "$PROG"
  SPLPID=
 }
-# Cualquier salida con error se muestra en pantalla.
-trap 'RC=$?; if [ "$RC" != 0 ]; then prog "ERR ERROR $RC - VER / SEE CFWINSTALL.TXT"; fi; splash_end; flush' EXIT
+# Cualquier salida con error se muestra en pantalla. Una interrupción con la flash abierta la
+# deja otra vez en solo lectura (flash_end, de slots.sh).
+EFS_RW=0
+finish() {
+ RC=$?
+ trap '' HUP INT TERM
+ if [ "$EFS_RW" = 1 ]; then flash_end; fi
+ if [ "$RC" != 0 ]; then prog "ERR ERROR $RC - VER / SEE CFWINSTALL.TXT"; fi
+ splash_end
+ flush
+}
+trap finish EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 date 2>/dev/null
 prog "2 INICIANDO / STARTING"
 rm -f "$SPLOWN"
@@ -181,20 +198,23 @@ fi
 if [ -f "$PAY/uninstall" ]; then
  echo "UNINSTALL"
  prog "30 DESINSTALANDO / UNINSTALLING"
- if [ -d "$TARGET" ]; then
-  backup || { echo BACKUP_FAILED_NO_CHANGE; flush; exit 84; }
-  rw || { echo REMOUNT_RW_FAIL_NO_CHANGE; flush; exit 85; }
-  rm -f "$TARGET"/CFW.* "$TARGET"/.CFW.*.new && "$V" rmdir "$TARGET" && echo "FLASH_REMOVED" || echo "FLASH_REMOVE_FAILED"
-  ro
+ INFLASH=0
+ for R in CFW $SLOTS; do
+  if [ -d "$PLUG/$R" ]; then INFLASH=1; fi
+ done
+ if [ "$INFLASH" = 1 ]; then
+  if [ -d "$TARGET" ]; then backup || { echo BACKUP_FAILED_NO_CHANGE; flush; exit 84; }; fi
+  rw || { echo REMOUNT_RW_FAIL_NO_CHANGE; flush; exit 85; }   # una sola vez para todas las carpetas
+  if [ -d "$TARGET" ]; then
+   rm -f "$TARGET"/CFW.* "$TARGET"/.CFW.*.new && "$V" rmdir "$TARGET" && echo "FLASH_REMOVED" || echo "FLASH_REMOVE_FAILED"
+  fi
+  for R in $SLOTS; do
+   [ -d "$PLUG/$R" ] || continue
+   rm -f "$PLUG/$R"/* && "$V" rmdir "$PLUG/$R" && echo "SLOT_REMOVED $R" || echo "SLOT_REMOVE_FAILED $R"
+  done
+  ro || echo REMOUNT_RO_FAIL
   CHANGED=1
  fi
- for R in $SLOTS; do
-  [ -d "$PLUG/$R" ] || continue
-  rw || { echo REMOUNT_RW_FAIL; break; }
-  rm -f "$PLUG/$R"/* && "$V" rmdir "$PLUG/$R" && echo "SLOT_REMOVED $R" || echo "SLOT_REMOVE_FAILED $R"
-  ro
-  CHANGED=1
- done
  for ALT in "$HBUSER"/*/ro/Plugins; do
   for R in CFW $SLOTS; do
    [ -d "$ALT/$R" ] || continue
@@ -221,25 +241,7 @@ if [ -f "$PAY/uninstall" ]; then
  exit 0
 fi
 
-# ---- 2a. HDD ----
-prog "20 INSTALANDO RUNTIME / INSTALLING RUNTIME"
-mkdir -p "$DIR" "$DIR/data" "$DIR/logs" || { echo NO_HDD_DIR; flush; exit 82; }
-# pkg.lock de un pkg.sh cortado (reinicio/apagado a mitad): el menu queda "ocupado"
-# para siempre y no ofrece instalar (car 2026-12-13: lock del 10-12). El instalador
-# USB corre al insertar, fuera de Gestionar apps: se considera huerfano.
-if [ -f "$DIR/pkg.lock" ]; then
- ls -l "$DIR/pkg.lock"
- rm -f "$DIR/pkg.lock" && echo "STALE_PKG_LOCK_REMOVED" || echo "STALE_PKG_LOCK_REMOVE_FAILED"
-fi
-inst "$PAY/runtime.so" "$DIR/runtime.so" 644 || { flush; exit 82; }
-inst "$PAY/libcicfw-gfx.so" "$DIR/libcicfw-gfx.so" 644 || { flush; exit 82; }
-inst "$PAY/LVGL-LICENCE.txt" "$DIR/LVGL-LICENCE.txt" 644 || { flush; exit 82; }
-inst "$PAY/cfwdiagd" "$DIR/cfwdiagd" 755 || { flush; exit 82; }
-inst "$PAY/cicfw-app" "$DIR/cicfw-app" 755 || { flush; exit 82; }
-inst "$PAY/pkg.sh" "$DIR/pkg.sh" 755 || { flush; exit 82; }
-
-# ---- 2b. flash ----
-prog "50 INSTALANDO PLUGIN CFW / INSTALLING CFW PLUGIN"
+# ---- 2. id de conector: antes de escribir nada en el CIC ----
 # Connector id of the manifests. HmiMain gives an app with id 0 a free one from B1009 on; the 2009
 # builds up to B1008 load it but leave it out of the menus ("Application had no valid id."). There
 # CFW takes 138 and R00..R15 the next ones, or the first free ids after 138 when another plugin has one
@@ -264,6 +266,26 @@ N=1; for R in $SLOTS; do N=$((N + 1)); done
 CONN=0; read CONN < "$MAN.id"; rm -f "$MAN.id"
 echo "HMI_BUILD ${BUILD:-?} CONNECTOR $CONN"
 "$V" setid "$PAY/CFW.manifest" "$MAN" "$CONN" || { echo CONNECTOR_FAILED; flush; exit 86; }
+
+# ---- 2a. HDD ----
+prog "20 INSTALANDO RUNTIME / INSTALLING RUNTIME"
+mkdir -p "$DIR" "$DIR/data" "$DIR/logs" || { echo NO_HDD_DIR; flush; exit 82; }
+# pkg.lock de un pkg.sh cortado (reinicio/apagado a mitad): el menu queda "ocupado"
+# para siempre y no ofrece instalar (car 2026-12-13: lock del 10-12). El instalador
+# USB corre al insertar, fuera de Gestionar apps: se considera huerfano.
+if [ -f "$DIR/pkg.lock" ]; then
+ ls -l "$DIR/pkg.lock"
+ rm -f "$DIR/pkg.lock" && echo "STALE_PKG_LOCK_REMOVED" || echo "STALE_PKG_LOCK_REMOVE_FAILED"
+fi
+inst "$PAY/runtime.so" "$DIR/runtime.so" 644 || { flush; exit 82; }
+inst "$PAY/libcicfw-gfx.so" "$DIR/libcicfw-gfx.so" 644 || { flush; exit 82; }
+inst "$PAY/LVGL-LICENCE.txt" "$DIR/LVGL-LICENCE.txt" 644 || { flush; exit 82; }
+inst "$PAY/cfwdiagd" "$DIR/cfwdiagd" 755 || { flush; exit 82; }
+inst "$PAY/cicfw-app" "$DIR/cicfw-app" 755 || { flush; exit 82; }
+inst "$PAY/pkg.sh" "$DIR/pkg.sh" 755 || { flush; exit 82; }
+
+# ---- 2b. flash ----
+prog "50 INSTALANDO PLUGIN CFW / INSTALLING CFW PLUGIN"
 src() { case "$1" in manifest) echo "$MAN";; *) echo "$PAY/CFW.$1";; esac; }
 PCHG=0
 for S in so xml manifest; do "$V" verify "$TARGET/CFW.$S" "$(src $S)" || PCHG=1; done
@@ -290,7 +312,7 @@ if [ "$PCHG" = 1 ]; then
   done
  fi
  rm -f "$TARGET"/.CFW.*.new
- ro
+ ro || echo REMOUNT_RO_FAIL
  if [ "$OK" != 1 ]; then echo "PLUGIN_WRITE_FAILED (ver CFWBACKUP)"; ls -l "$TARGET"; flush; exit 86; fi
  echo PLUGIN_INSTALLED; CHANGED=1
 else

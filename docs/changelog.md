@@ -4,6 +4,18 @@ The version text is `CF_VERSION_TEXT` in [runtime.c](../src/runtime/runtime.c). 
 `plugin.ini` (`min_framework`) is compared with `CF_FRAMEWORK_ABI`. Both are independent from the major ABIs of the
 [runtime](../include/cicfw/runtime.h) and the [module](../include/cicfw/module.h) contracts, which are still V1.
 
+## 0.12.2 — installer and shared diagnosis
+
+- When the USB installer or the package worker is interrupted while it writes, the flash goes back to read-only.
+- On older HmiMain builds without seventeen free connector ids in a row, the USB installer stops before it changes anything. It
+  used to take ids of another plugin.
+- Uninstalling opens the flash once for all the folders, and the installer also finds a stick that the CIC mounted under another name.
+- An app whose diagnosis service had ended gets its value at the first request, without an error in between.
+- An ECU that keeps asking for more time is left after 30 seconds, so the other apps get their turn.
+- A dynamic block that the ECU refused to define no longer counts as defined: the values of another app cannot be read as own.
+- A change of the date of the CIC no longer holds the diagnosis connection or the log check.
+- From the reviews of [@AdamOnDrive](https://github.com/AdamOnDrive) and, the connector ids, [@Pandza](https://github.com/Pandza).
+
 ## 0.12.1 — what an app costs
 
 - With Logging on, the log of an isolated app that is on the screen has a `cpu:` line every 5 s: how busy the CIC is, the kernel,

@@ -54,7 +54,7 @@ def main() -> int:
         if name in ("test_moip_diag", "moipq"):
             extra = ["-std=gnu99"] if os.name != "nt" else []
         if name in ("cfwdiagd", "diagc_tool"):
-            extra = ["-std=gnu99"]
+            extra = ["-std=gnu99", "-DSTALL_MS=1500u"]
             libs = ["-lws2_32", "-static"] if os.name == "nt" else ["-lpthread"]
         if name == "test_autoguard":
             extra = ["-std=gnu99"]
