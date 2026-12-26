@@ -324,7 +324,7 @@ UNINSTALL_NEEDS = ('CFW/cfwtool', 'CFW/slots.sh')
 
 def uninstaller(usb, ver):
     """out/CFW-Uninstaller-<version>.zip: extract, insert, done. No file to create by hand."""
-    names = ('copie_scr.sh',) + UNINSTALL_NEEDS + (('CFW/cfwsplash',) if (usb / 'CFW/cfwsplash').is_file() else ())
+    names = ('copie_scr.sh',) + UNINSTALL_NEEDS + (('CFW/cfwsplash', 'CFW/LVGL-LICENCE.txt') if (usb / 'CFW/cfwsplash').is_file() else ())
     files = {n: (usb / n).read_bytes() for n in names}
     files['CFW/uninstall'] = b'Remove CFW.\r\n'
     files['CFW/uninstall_apps'] = b'Remove the apps, their data and logs too. Delete this file to keep them.\r\n'
