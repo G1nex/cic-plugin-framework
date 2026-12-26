@@ -1,6 +1,7 @@
 """Ejecuta el instalador USB real con rutas falsas (USB, HDD, flash, hbuser) y un
 cfwtool compilado en host. mount/df se simulan; sysreboot solo deja constancia."""
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -712,6 +713,30 @@ class InstallerTests(unittest.TestCase):
         rc, log = self.run_installer()
         self.assertEqual(rc, 0, log)
         self.assertFalse(self.hdd.exists())
+
+    def test_uninstaller_stick(self):
+        self.run_installer()
+        (self.hdd / 'apps/x').mkdir(parents=True)
+        other = self.flash.parent / 'AAPlugin'
+        other.mkdir()
+        (other / 'AAPlugin.so').write_bytes(b'aa')
+        build = (ROOT / 'tools/build.py').read_text(encoding='utf-8')
+        needs = eval(re.search(r'^UNINSTALL_NEEDS = (.+)$', build, re.M).group(1))
+        for p in (self.usb / 'CFW').iterdir():
+            if 'CFW/' + p.name not in needs:
+                p.unlink()
+        for name in ('uninstall', 'uninstall_apps'):
+            (self.usb / 'CFW' / name).write_text('x')
+        rc, log = self.run_installer()
+        self.assertEqual(rc, 0, log)
+        self.assertIn('UNINSTALLED_REBOOTING', log)
+        self.assertNotIn('FAIL', log)
+        self.assertFalse(self.flash.exists())
+        self.assertFalse(self.hdd.exists())
+        self.assertEqual([p.name for p in self.flash.parent.iterdir()], ['AAPlugin'])
+        rc, log = self.run_installer()                      # the stick inserted again
+        self.assertEqual(rc, 0, log)
+        self.assertIn('NOTHING_TO_UNINSTALL', log)
 
     def test_uninstall_opens_the_flash_once(self):
         rc, log = self.run_installer()

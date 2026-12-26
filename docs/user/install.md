@@ -73,6 +73,18 @@ app entries seventeen free ids in a row, from 138 on. On the other builds the id
 
 If you install another plugin after CFW, insert the CFW stick again so that the ids are compared again. Do not edit the manifests.
 
+## Uninstalling
+
+To remove one app: **Settings > CFW > Install and manage apps**, choose the app, then **Options > Remove**.
+
+To remove CFW:
+
+1. Extract `CFW-Uninstaller-<version>.zip` to the root of an empty FAT32 stick. It works with any installed version of CFW.
+2. To keep the apps and their data for later, delete `CFW/uninstall_apps` from the stick.
+3. Insert the stick when the CIC has fully started. It saves the logs to `CFWLOGS/`, removes CFW and restarts the CIC.
+
+Android Auto and other plugins are not touched. `CFWINSTALL.TXT` ends with `UNINSTALLED_REBOOTING`.
+
 ## Files on the stick that change what the installer does
 
 Add them to a stick that holds the whole CFW ZIP: the installer on the stick is what reads them. An empty folder or a `.txt` file
