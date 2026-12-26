@@ -195,7 +195,9 @@ if [ -f "$PAY/clean_space" ]; then
 fi
 
 # ---- 3. desinstalar ----
-if [ -f "$PAY/uninstall" ]; then
+# A folder or a .txt (Windows hides the ending) asks for the same.
+asked() { [ -e "$PAY/$1" ] || [ -e "$PAY/$1.txt" ]; }
+if asked uninstall; then
  echo "UNINSTALL"
  prog "30 DESINSTALANDO / UNINSTALLING"
  INFLASH=0
@@ -225,7 +227,7 @@ if [ -f "$PAY/uninstall" ]; then
  if [ -d "$DIR" ]; then
   rm -rf "$DIR/menu"
   rm -f "$DIR/runtime.so" "$DIR/cfwdiagd" "$DIR/cicfw-app" "$DIR/libcicfw-gfx.so" "$DIR/libcicfw-lvgl8.so.1" "$DIR/libcicfw-ui.so.1" "$DIR/LVGL-LICENCE.txt" "$DIR/pkg.sh" "$DIR/pkg.lock" "$DIR/pkg.status" "$DIR/autostart.fail" "$DIR/routes.ini" && echo "RUNTIME_REMOVED"
-  if [ -f "$PAY/uninstall_apps" ]; then
+  if asked uninstall_apps; then
    rm -rf "$DIR" && echo "APPS_REMOVED"
   else
    echo "APPS_KEPT $DIR/apps (CFW/uninstall_apps para borrarlas)"

@@ -9,6 +9,7 @@ The version text is `CF_VERSION_TEXT` in [runtime.c](../src/runtime/runtime.c). 
 - When the USB installer or the package worker is interrupted while it writes, the flash goes back to read-only.
 - On older HmiMain builds without seventeen free connector ids in a row, the USB installer stops before it changes anything. It
   used to take ids of another plugin.
+- `CFW/uninstall` and `CFW/uninstall_apps` also work as a folder or with a `.txt` ending.
 - Uninstalling opens the flash once for all the folders, and the installer also finds a stick that the CIC mounted under another name.
 - An app whose diagnosis service had ended gets its value at the first request, without an error in between.
 - An ECU that keeps asking for more time is left after 30 seconds, so the other apps get their turn.

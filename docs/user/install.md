@@ -75,6 +75,9 @@ If you install another plugin after CFW, insert the CFW stick again so that the 
 
 ## Files on the stick that change what the installer does
 
+Add them to a stick that holds the whole CFW ZIP: the installer on the stick is what reads them. An empty folder or a `.txt` file
+with the same name works too for the two uninstall files.
+
 | File | Effect |
 |---|---|
 | `CFW/logs_only` (empty) | only export logs to `CFWLOGS/`; nothing is installed and the CIC does not reboot |

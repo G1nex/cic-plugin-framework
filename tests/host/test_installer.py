@@ -704,6 +704,15 @@ class InstallerTests(unittest.TestCase):
     def mounts(self):
         return [line.split()[1] for line in (self.t / 'mount.log').read_text().splitlines()]
 
+    def test_uninstall_asked_with_a_folder_or_txt(self):
+        self.run_installer()
+        (self.hdd / 'apps/x').mkdir(parents=True)
+        (self.usb / 'CFW/uninstall').mkdir()
+        (self.usb / 'CFW/uninstall_apps.txt').write_text('')
+        rc, log = self.run_installer()
+        self.assertEqual(rc, 0, log)
+        self.assertFalse(self.hdd.exists())
+
     def test_uninstall_opens_the_flash_once(self):
         rc, log = self.run_installer()
         self.assertEqual(rc, 0, log)

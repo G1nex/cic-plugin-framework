@@ -292,7 +292,8 @@ def stage_usb(pkg, cfwtool):
     (usb / 'LEEME.TXT').write_bytes((
         'CFW ' + ver + ': extraer todo en la raiz de un USB FAT32.\r\n'
         'Insertar con el CIC ya arrancado. Informe: CFWINSTALL.TXT. Reinicia solo si cambia algo.\r\n'
-        'Desinstalar: crear un archivo vacio CFW/uninstall (y CFW/uninstall_apps para borrar apps).\r\n'
+        'Desinstalar: dejar en el USB todo este ZIP y crear ademas un archivo vacio CFW/uninstall\r\n'
+        '(y CFW/uninstall_apps para borrar tambien las apps y sus datos).\r\n'
         'Liberar espacio en /mnt/hbdebug: crear un archivo vacio CFW/clean_space (borra restos CicCmd*).\r\n'
         'Apps: carpeta plugins/. Las nuevas se instalan y las anteriores se actualizan solas. Gestion: Settings > CFW.\r\n'
         'Solo las apps instaladas tienen entrada BMW (menu=, max. 16).\r\n'
