@@ -75,6 +75,8 @@ def main() -> int:
         rc = 1
     if subprocess.call([sys.executable, str(ROOT / 'tests/host/test_diagd.py')]) != 0:
         rc = 1
+    if subprocess.call([sys.executable, str(ROOT / 'tests/host/test_diagd_routes.py')]) != 0:
+        rc = 1
     if subprocess.call([sys.executable, str(ROOT / 'tests/host/test_gfx_tools.py')]) != 0:
         rc = 1
     if subprocess.call([sys.executable, str(ROOT / 'tests/host/test_gfx_launcher.py')]) != 0:

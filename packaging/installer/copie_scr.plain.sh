@@ -38,6 +38,7 @@ PLUG=$EFS/Hmi/data/ro/Plugins
 TARGET="$PLUG/CFW"
 HBUSER=/mnt/hbuser
 HMI=/usr/Hmi/bin/HmiMain
+AAPROFILE=/mnt/hbdebug/aap/hmi_profile.txt
 MAN=/tmp/cfw_manifest
 V=/tmp/cfwtool
 PROG=/tmp/cfw_progress
@@ -251,9 +252,29 @@ fi
 # CFW/connector.txt with a number on the stick sets another first id (0 = automatic).
 CONN=0
 CMODE=auto
-BUILD=$("$V" hmibuild "$HMI" 2>/dev/null)
+BUILD=$("$V" hmibuild "$HMI" 2>>"$LOG")
+# In the cars the file did not give the build (HMI_BUILD ? in the reports of 0.12.0). Then: the profile
+# that Android Auto found in the running HmiMain, else the size of BMW's DSP image, which another plugin
+# may hide behind its own. Without any sign of a newer build an id of its own is the safe choice: the
+# newer ones take it too (CarPlay has 137 on all of them).
+SRC=file
 case "$BUILD" in
- B0909-500-*|B091[0-2]-500-*|B100[1-8]-500-*) CONN=138;;
+ B[01][0-9][0-9][0-9]-*) ;;
+ *)
+  SRC=none; BUILD=
+  if [ -f "$AAPROFILE" ]; then
+   read BUILD < "$AAPROFILE"; BUILD=${BUILD%% *}
+   case "$BUILD" in B[01][0-9][0-9][0-9]-*) SRC=androidauto;; *) BUILD=;; esac
+  fi
+  if [ -z "$BUILD" ]; then
+   DSPSIZE=$("$V" size "$EFS/DSP/DM642/dvd_dm642.bin" 2>/dev/null)
+   echo "DSP_IMAGE ${DSPSIZE:-?}"
+   # A list of tests, not a case inside $( ): the ksh of the CIC cannot parse that.
+   case "$DSPSIZE" in 2363004|2356132|2362340|2362232|3112420|3448740) SRC=dsp_newer;; esac
+  fi;;
+esac
+case "$SRC:$BUILD" in
+ *:B0909-500-*|*:B091[0-2]-500-*|*:B100[1-8]-500-*|none:) CONN=138;;
 esac
 if [ -f "$PAY/connector.txt" ]; then
  CN=; read CN < "$PAY/connector.txt"
@@ -266,7 +287,7 @@ case "$KEEP" in ''|*[!0-9]*) KEEP=0;; esac
 N=1; for R in $SLOTS; do N=$((N + 1)); done
 "$V" connector "$MAN.id" "$CMODE" "$CONN" "$KEEP" "$N" "$PLUG" "$HBUSER"/*/ro/Plugins || { echo CONNECTOR_FAILED; flush; exit 86; }
 CONN=0; read CONN < "$MAN.id"; rm -f "$MAN.id"
-echo "HMI_BUILD ${BUILD:-?} CONNECTOR $CONN"
+echo "HMI_BUILD ${BUILD:-?} ($SRC) CONNECTOR $CONN"
 "$V" setid "$PAY/CFW.manifest" "$MAN" "$CONN" || { echo CONNECTOR_FAILED; flush; exit 86; }
 
 # ---- 2a. HDD ----

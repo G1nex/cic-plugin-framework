@@ -66,6 +66,7 @@ class InstallerTests(unittest.TestCase):
         script = script.replace('@ABI@', '4')
         script = script.replace('HBUSER=/mnt/hbuser', 'HBUSER="%s/hbuser"' % t.as_posix())
         script = script.replace('HMI=/usr/Hmi/bin/HmiMain', 'HMI="%s/HmiMain"' % t.as_posix())
+        script = script.replace('AAPROFILE=/mnt/hbdebug/aap', 'AAPROFILE="%s"' % t.as_posix())
         script = script.replace('MAN=/tmp/cfw_manifest', 'MAN="%s/cfw_manifest"' % t.as_posix())
         script = script.replace('V=/tmp/cfwtool', 'V="%s/cfwtool"' % t.as_posix())
         script = script.replace('WANT="$DIR/.slots"', 'WANT="%s/slots"' % t.as_posix())
@@ -415,13 +416,13 @@ class InstallerTests(unittest.TestCase):
             hmi(build)
             rc, log = self.run_installer()
             self.assertEqual(rc, 0, log)
-            self.assertIn('HMI_BUILD %s CONNECTOR 0' % build.decode(), log)
+            self.assertIn('HMI_BUILD %s (file) CONNECTOR 0' % build.decode(), log)
             self.assertEqual(self.ids(self.flash.parent), [0] * 17)
         for build in (b'B0909-500-0920E', b'B1003-500-0947B'):
             hmi(build)
             rc, log = self.run_installer()
             self.assertEqual(rc, 0, log)
-            self.assertIn('HMI_BUILD %s CONNECTOR 138' % build.decode(), log)
+            self.assertIn('HMI_BUILD %s (file) CONNECTOR 138' % build.decode(), log)
             self.assertEqual(self.ids(self.flash.parent), list(range(138, 155)))
             self.assertEqual(self.ids(self.alt), list(range(138, 155)))
         self.assertIn('UP_TO_DATE_NO_REBOOT', log)
@@ -431,14 +432,35 @@ class InstallerTests(unittest.TestCase):
     def test_connector_txt_and_unknown_build(self):
         rc, log = self.run_installer()
         self.assertEqual(rc, 0, log)
-        self.assertIn('HMI_BUILD ? CONNECTOR 0', log)
+        self.assertIn('HMI_BUILD ? (none) CONNECTOR 138', log)
+        self.assertIn('HMI_FILE ', log)
+        self.assertEqual(self.ids(self.flash.parent), list(range(138, 155)))
         (self.usb / 'CFW/connector.txt').write_bytes(b'200\r\n')
         rc, log = self.run_installer()
         self.assertEqual(self.ids(self.flash.parent), list(range(200, 217)))
         (self.usb / 'CFW/connector.txt').write_bytes(b'abc')
         rc, log = self.run_installer()
         self.assertIn('CONNECTOR_IGNORED', log)
-        self.assertEqual(self.ids(self.flash.parent), [0] * 17)
+        self.assertEqual(self.ids(self.flash.parent), list(range(200, 217)))  # the ids it had stay
+
+    def test_build_without_the_hmi_file(self):
+        (self.t / 'HmiMain').write_bytes(b'nothing here')
+        dsp = self.efs / 'DSP/DM642/dvd_dm642.bin'
+        dsp.parent.mkdir(parents=True)
+        profile = self.t / 'hmi_profile.txt'
+        for size, text, line, first in (
+                (2363004, None, '? (dsp_newer) CONNECTOR 0', 0), (2026684, None, '? (none) CONNECTOR 138', 138),
+                (2896756, None, '? (none) CONNECTOR 138', 138), (2363004, 'UNKNOWN x\n', '? (dsp_newer) CONNECTOR 0', 0),
+                (2896756, 'B1107-501-1123L Build 32\n', 'B1107-501-1123L (androidauto) CONNECTOR 0', 0),
+                (2896756, 'B0909-500-0920E Build 84\n', 'B0909-500-0920E (androidauto) CONNECTOR 138', 138)):
+            with open(dsp, 'wb') as f:
+                f.truncate(size)
+            profile.write_text(text, newline='') if text else profile.unlink(missing_ok=True)
+            rc, log = self.run_installer()
+            self.assertEqual(rc, 0, log)
+            self.assertIn('HMI_BUILD ' + line, log)
+            self.assertEqual(self.ids(self.flash.parent)[0], first)
+        self.assertIn('no build in 12 bytes', log)
 
     def plugin(self, name, ident, base=None, file=None):
         folder = (base or self.flash.parent) / name
@@ -514,7 +536,7 @@ class InstallerTests(unittest.TestCase):
         (self.t / 'HmiMain').write_bytes(b'\0B1107-501-1123L Build 84 - Rev')
         rc, log = self.run_installer()
         self.assertIn('PLUGIN_ID 137 CarPlay', log)
-        self.assertIn('HMI_BUILD B1107-501-1123L CONNECTOR 0', log)
+        self.assertIn('HMI_BUILD B1107-501-1123L (file) CONNECTOR 0', log)
         self.assertEqual(self.ids(self.flash.parent), [0] * 17)
 
     def test_slots_skipped_when_flash_full(self):

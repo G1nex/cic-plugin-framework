@@ -69,7 +69,9 @@ app entries seventeen free ids in a row, from 138 on. On the other builds the id
 | `CONNECTOR_IN_USE 140 Other` | that plugin has an id of CFW: CFW moves to other ids |
 | `CONNECTOR_NO_FREE_RANGE` | there are not seventeen free ids in a row: the installer stops and leaves the CIC as it was |
 | `CONNECTOR_CLASH 137 CarPlay` | the id in `CFW/connector.txt` reaches one of another plugin; CFW uses it as you asked |
-| `HMI_BUILD B0909-500-0920E CONNECTOR 138` | the build of the CIC and the id of CFW |
+| `HMI_BUILD B0909-500-0920E (file) CONNECTOR 138` | the build of the CIC, where it came from and the id of CFW |
+| `HMI_BUILD ? (dsp_newer) CONNECTOR 0` | build not readable; the DSP image is the one of a newer CIC |
+| `HMI_BUILD ? (none) CONNECTOR 138` | build not readable and nothing tells a newer CIC: ids of the 2009 ones, which the others also take |
 
 If you install another plugin after CFW, insert the CFW stick again so that the ids are compared again. Do not edit the manifests.
 

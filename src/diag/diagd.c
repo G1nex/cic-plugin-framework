@@ -1,6 +1,7 @@
 /* cfwdiagd: the shared diagnosis service (include/cicfw/diagc.h).
  *
- * One thread per client, one worker. The worker owns the only MOIP session and runs one
+ * One thread per client, one worker. The worker owns the MOIP session (a second one on cars where no tester
+ * reaches every ECU) and runs one
  * request sequence at a time, with a pause between them. Requests of the app on the screen go
  * first, but one in background never waits longer than AGED_MS for its turn. Clients wait for
  * their job; equal jobs are merged and answers are kept for later clients. The process is started by the first client and ends
@@ -146,8 +147,14 @@ static void keep(const Job *j)
 static unsigned char late[256];     /* a reply was missed in this session and may still come */
 static unsigned char protocol[256]; /* identification it answers, as cf_ident() */
 static unsigned long owner[256];    /* client that defined its dynamic block */
-static unsigned route, silences;
+static CicFwMoipRoutes routes;
+static unsigned silences;
 static int heard;                   /* something answered in this session */
+static int engine_silent;           /* the engine was asked and its route is not known */
+static CicFwMoip second;            /* session of routes.other */
+static unsigned char via[256];      /* session that reaches each ECU: 0 not known, 1 main, 2 second */
+
+static int is_engine(unsigned target) { return target == 0x12u || target == 0x13u; }
 
 static void failed(Answer *a, unsigned reason, const char *format, ...)
 {
@@ -167,23 +174,41 @@ static int ready(CicFwMoip *m, Answer *a)
     static cicfw_u32 refused, searched;
     static int was_refused, rc;
     static char note[400];
-    if (m->sock >= 0 && !route && !heard && silences >= ROUTE_SILENCES && cicfw_clock_ms() - searched >= ROUTE_AGAIN_MS)
+    if (m->sock >= 0 && cicfw_clock_ms() - searched >= ROUTE_AGAIN_MS &&
+        ((!routes.main && !heard && silences >= ROUTE_SILENCES) || (engine_silent && !routes.engine))) {
         cicfw_moip_close(m);
+        routes.main = 0;            /* the ignition may be on now */
+    }
     if (m->sock < 0 && (!was_refused || cicfw_clock_ms() - refused >= REOPEN_MS)) {
+        cicfw_moip_close(&second);
+        if (!routes.main) memset(via, 0, sizeof via);
         note[0] = 0;
-        rc = cicfw_moip_open_prefer(m, moip_port, SERVICE_TESTER, &route, 8000u, note, sizeof note);
+        rc = cicfw_moip_open_routes(m, moip_port, SERVICE_TESTER, &routes, 8000u, note, sizeof note);
         if (rc == -1) { /* a broken connection is worth a second try */
             note[0] = 0;
-            rc = cicfw_moip_open_prefer(m, moip_port, SERVICE_TESTER, &route, 8000u, note, sizeof note);
+            rc = cicfw_moip_open_routes(m, moip_port, SERVICE_TESTER, &routes, 8000u, note, sizeof note);
         }
         was_refused = rc != 0;
         refused = searched = cicfw_clock_ms();
         silences = 0;
-        heard = 0;
+        heard = engine_silent = 0;
         memset(late, 0, sizeof late);
     }
     failed(a, was_refused ? CICFW_DIAGC_OPEN + (unsigned)-rc : 0u, "%s", note);
     return !was_refused;
+}
+
+/* The session for the ECUs that the one of the engine does not reach. 0 = there is none. */
+static CicFwMoip *body_session(void)
+{
+    static cicfw_u32 refused;
+    static int was_refused;
+    if (!routes.other) return 0;
+    if (second.sock >= 0) return &second;
+    if (was_refused && cicfw_clock_ms() - refused < REOPEN_MS) return 0;
+    was_refused = cicfw_moip_open_as(&second, moip_port, routes.other, cicfw_clock_ms() + 8000u) != 0;
+    refused = cicfw_clock_ms();
+    return was_refused ? 0 : &second;
 }
 
 /* A positive reply repeats part of the request: it tells one read from another of the same service. */
@@ -227,7 +252,8 @@ static int exchange(CicFwMoip *m, unsigned target, const unsigned char *req, uns
             a->nrc = f->bytes[2];
         } else if (!echoes(req, f)) continue;
         heard = 1;
-        if (!route) route = m->tester;
+        if (!routes.main) routes.main = m->tester;
+        if (is_engine(target)) { routes.engine = 1; engine_silent = 0; }
         if (ident) {
             late[target] = 0;       /* it answers in order: nothing older is left */
             if (!a->nrc) protocol[target] = (unsigned char)ident;
@@ -236,6 +262,7 @@ static int exchange(CicFwMoip *m, unsigned target, const unsigned char *req, uns
     }
     late[target] = 1;
     ++silences;
+    if (is_engine(target)) engine_silent = 1;
     return 2;
 lost:
     failed(a, CICFW_DIAGC_LOST, "ecu=%02X service=%02X connection lost net=%d", target, req[0], m->network);
@@ -261,10 +288,24 @@ static void run_all(CicFwMoip *m, const Job *j, Answer *a)
 {
     static CicFwDiagFrame frames[CICFW_DIAGC_ALL_MAX];
     const unsigned char *req = j->key + 3;
-    int i, n = cicfw_diag_collect(m, j->key[0], req, j->key[2], frames, CICFW_DIAGC_ALL_MAX, j->timeout, j->all);
+    CicFwMoip *body;
+    int i, k, more, n = cicfw_diag_collect(m, j->key[0], req, j->key[2], frames, CICFW_DIAGC_ALL_MAX, j->timeout, j->all);
     if (n < 0) {
         failed(a, CICFW_DIAGC_LOST, "ecu=%02X identification lost net=%d", j->key[0], m->network);
         return;
+    }
+    for (i = 0; i < n; ++i) if (frames[i].source < 256u) via[frames[i].source] = 1;
+    body = n < (int)CICFW_DIAGC_ALL_MAX ? body_session() : 0;
+    if (body) {                 /* the ECUs that only the other tester reaches */
+        more = cicfw_diag_collect(body, j->key[0], req, j->key[2], frames + n, CICFW_DIAGC_ALL_MAX - (unsigned)n, j->timeout, j->all);
+        for (k = i = n; i < n + more; ++i) {
+            unsigned source = frames[i].source;
+            if (source >= 256u || via[source] == 1u) continue;
+            via[source] = 2;
+            if (k != i) frames[k] = frames[i];
+            ++k;
+        }
+        if (more > 0) n = k;
     }
     for (i = 0; i < n; ++i) {
         const CicFwDiagFrame *f = &frames[i];
@@ -272,9 +313,10 @@ static void run_all(CicFwMoip *m, const Job *j, Answer *a)
         idents[i].size = (unsigned char)(f->size < CICFW_DIAGC_ALL_BYTES ? f->size : CICFW_DIAGC_ALL_BYTES);
         memcpy(idents[i].bytes, f->bytes, idents[i].size);
         if (f->source < 256u && f->bytes[0] != 0x7f) protocol[f->source] = (unsigned char)cf_ident(req, j->key[2]);
+        if (is_engine(f->source)) { routes.engine = 1; engine_silent = 0; }
     }
     if (n) heard = 1;
-    if (n && !route) route = m->tester;
+    if (n && !routes.main) routes.main = m->tester;
     a->result = 0;
     a->nrc = (unsigned)n;
 }
@@ -282,6 +324,7 @@ static void run_all(CicFwMoip *m, const Job *j, Answer *a)
 static void run(CicFwMoip *m, const Job *j, Answer *a)
 {
     static CicFwDiagFrame f;
+    CicFwMoip *use;
     unsigned at, target = j->key[0];
     a->result = -1;
     a->nrc = a->size = 0;
@@ -305,10 +348,21 @@ static void run(CicFwMoip *m, const Job *j, Answer *a)
             break;
         }
         if (!ready(m, a)) { a->result = -1; return; }
-        a->result = settle(m, target, req, j->key[at], j->timeout, a, &f);
+        use = m;
+        if (via[target] == 2u && !(use = body_session())) {
+            failed(a, CICFW_DIAGC_LOST, "ecu=%02X no session for tester %02X", target, routes.other);
+            return;
+        }
+        a->result = settle(use, target, req, j->key[at], j->timeout, a, &f);
         if (a->result) break;
         if (defines(req)) owner[target] = 0;
-        a->result = exchange(m, target, req, j->key[at], j->timeout, a, &f);
+        a->result = exchange(use, target, req, j->key[at], j->timeout, a, &f);
+        /* Never heard through the tester of the engine: ask through the other one. A clear is sent once. */
+        if (a->result == 2 && use == m && !via[target] && !is_engine(target) && req[0] != 0x14 && (use = body_session()) != 0) {
+            late[target] = 0;
+            a->result = exchange(use, target, req, j->key[at], j->timeout, a, &f);
+            if (a->result == 0 || a->result == 1) via[target] = 2;
+        } else if (use == m && (a->result == 0 || a->result == 1)) via[target] = 1;
         /* Refused or only cleared: what the block has may be from somebody else. */
         if (defines(req) && !a->result && !clears_block(req, j->key[at])) owner[target] = j->client;
         if (a->result == 1 && clears_block(req, j->key[at]) && at + 1u + j->key[at] < j->size) continue;
@@ -371,7 +425,7 @@ static void *worker(void *arg)
     cicfw_u32 used = cicfw_clock_ms();
     (void)arg;
     memset(&m, 0, sizeof m);
-    m.sock = -1;
+    m.sock = second.sock = -1;
     ended.any = ended.front = ended.back = used - 1000u;
     pthread_mutex_lock(&mx);
     for (;;) {
@@ -385,7 +439,10 @@ static void *worker(void *arg)
             continue;
         }
         if (!j) {
-            if (m.sock >= 0 && cicfw_clock_ms() - used >= RELEASE_MS) cicfw_moip_close(&m);
+            if (cicfw_clock_ms() - used >= RELEASE_MS) {
+                if (m.sock >= 0) cicfw_moip_close(&m);
+                if (second.sock >= 0) cicfw_moip_close(&second);
+            }
             wait_ms(&work, 1000u);
             continue;
         }

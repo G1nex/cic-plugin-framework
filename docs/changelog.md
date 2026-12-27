@@ -4,6 +4,16 @@ The version text is `CF_VERSION_TEXT` in [runtime.c](../src/runtime/runtime.c). 
 `plugin.ini` (`min_framework`) is compared with `CF_FRAMEWORK_ABI`. Both are independent from the major ABIs of the
 [runtime](../include/cicfw/runtime.h) and the [module](../include/cicfw/module.h) contracts, which are still V1.
 
+## 0.12.3 — engine of the E60 family, menu on 2009 CICs
+
+- The engine ECU is found on cars where another tester than `F7`, `FA` or `F4` reaches it. The search used to end when any body
+  ECU answered, so on the E60 family the engine was reported as not answering.
+- When the engine and the body answer through different testers, the shared diagnosis service keeps one session with each.
+- When the build of the CIC cannot be read from its file, the USB installer takes the one Android Auto found, or tells a newer CIC
+  by its BMW DSP image. Without any sign of a newer one it uses the connector ids that the 2009 CICs need to show the menu entries.
+  `connector.txt` is no longer needed there.
+- `CFWINSTALL.TXT` says why the build could not be read and what the choice was based on.
+
 ## 0.12.2 — installer and shared diagnosis
 
 - When the USB installer or the package worker is interrupted while it writes, the flash goes back to read-only.

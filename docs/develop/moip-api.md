@@ -153,6 +153,7 @@ useful for diagnostics. A session is about 2.1 KiB: keep it in static or heap st
 | `int cicfw_moip_open(m, port, deadline)` | Connect, handshake, register as `06/F7`, settle 2 s. `port` 0 means 10200 |
 | `int cicfw_moip_open_as(m, port, tester, deadline)` | Same, with another tester instance (`1`..`FE`) |
 | `int cicfw_moip_open_auto(m, port, route, each_ms, note, note_size)` | Find the tester that reaches the ECUs of this car and open it. See [automatic route](#automatic-route) |
+| `int cicfw_moip_open_routes(m, port, prefer, routes, each_ms, note, note_size)` | The same, and `routes` tells what was found: `main` (the tester in use), `other` (reaches body ECUs but not the engine, or 0) and `engine` (whether `12` answered) |
 | `int cicfw_moip_send(ctx, target, tester, req, size, deadline)` | Send one allowlisted request. `0` sent, `-1` refused or I/O. `tester` must equal the session's |
 | `int cicfw_moip_receive(ctx, frame, deadline)` | Next diagnosis frame. `1` frame, `0` timeout, `-1` I/O, network off or MOST error (`most_error` set: only that request failed, the session is still usable) |
 | `void cicfw_moip_close(ctx)` | Close the socket. Safe on an already closed session |
@@ -255,8 +256,9 @@ entry is still tried, and the result `-3` is reserved for the default.
 `06/E0`..`06/FE` instance of the registry, and sends read-only identification to `12`, `40` and `10`:
 
 - When the registry offers only one of `F7` and `FA`, that one goes first.
-- `F7` or `FA` is used as soon as any of the three ECUs answers; a negative reply counts.
-- Another tester is used when `12` answers, or else the first one that got any reply.
+- A tester is used at once when `12` (engine) answers; a negative reply counts.
+- When only a body ECU answers, `F2` is tried next and the search goes on for the engine. The first tester that got a reply is
+  used if no other one reaches it.
 - `*route` receives the tester. Keep it and pass it again: later opens skip the search.
 - With no reply at all the first tester that opened is used, `*route` stays `0` and the next call searches again.
 - `note` receives one line with the registry instances and the result per tester, meant for the app log.
