@@ -16,7 +16,7 @@ def free_port():
 
 class Car:
     def __init__(self, reach):
-        self.reach, self.sessions, self.log = reach, [], []
+        self.reach, self.sessions, self.log, self.broken = reach, [], [], {}
         self.srv = socket.socket(); self.srv.bind(('127.0.0.1', 0)); self.srv.listen(8)
         threading.Thread(target=self.accept, daemon=True).start()
         self.port = free_port()
@@ -47,10 +47,15 @@ class Car:
             c.sendall(bytes([0, 8, 6, 0xdb, 0, 1, 0, 2, 0, 4, 3, 4, 0, 12 + len(reg), 2, 0xdb, 0, 0, 2, 0, 10, 1, 12, 0]) + reg)
             tester = self.frame(c)[6]
             self.sessions.append(tester)
+            if self.broken.get(tester) != 'dead': self.broken.pop(tester, None)
             while True:
                 r = self.frame(c)
                 ecu, q = r[13], r[14:]
                 self.log.append((tester, ecu, q.hex()))
+                if tester in self.broken:                      # MOST error or nothing, until the session is opened again
+                    if self.broken[tester] == 'most':
+                        c.sendall(bytes([0, 14, 2, 0xdb, 0, 0, 6, tester, 0, 0x50, 0x0f, 0, 4, 0x0c]))
+                    continue
                 here = self.reach.get(tester, ())
                 a = bytes([q[0] + 0x40]) + q[1:2] + bytes([tester])
                 for src in sorted(here) if ecu in (0xef, 0xdf) else [ecu] if ecu in here else []:
@@ -111,9 +116,38 @@ def e90():
     return bad
 
 
+def broken():
+    """The session answered and then gives only errors, or nothing: opened again, on the same tester first."""
+    bad = []
+    for how in ('most', 'silent'):
+        car = Car({0xfa: {0x12, 0x40}, 0xf7: {0x12, 0x40}, 0xf4: {0x40}})
+        try:
+            if 'rc=0' not in car.ask('12', '1A80'): bad.append('first answer')
+            car.broken[0xfa] = how
+            end, asked = time.time() + 25, 0
+            while 'data=5A80FA' not in car.ask('12', '1A80'):
+                asked += 1
+                if time.time() > end: bad.append((how, 'not recovered')); break
+                time.sleep(0.8)
+            if car.sessions != [0xfa, 0xfa] or asked < 5: bad.append((how, car.sessions, asked))
+        finally:
+            car.service.kill()
+    car = Car({0xfa: {0x12, 0x40}, 0xf7: {0x12, 0x40}, 0xf4: {0x40}})      # and another tester if that one stays dead
+    try:
+        car.ask('12', '1A80')
+        car.broken[0xfa] = 'dead'
+        end = time.time() + 75
+        while 'data=5A80F7' not in car.ask('12', '1A80'):
+            if time.time() > end: bad.append(('new search', car.sessions)); break
+            time.sleep(1)
+    finally:
+        car.service.kill()
+    return bad
+
+
 def main():
-    with ThreadPoolExecutor(3) as pool:
-        jobs = {f.__name__: pool.submit(f) for f in (e60, ignition, e90)}
+    with ThreadPoolExecutor(4) as pool:
+        jobs = {f.__name__: pool.submit(f) for f in (e60, ignition, e90, broken)}
         bad = {n: j.result() for n, j in jobs.items() if j.result()}
     print('FAIL %s' % bad if bad else 'test_diagd_routes OK')
     return 1 if bad else 0

@@ -4,6 +4,11 @@ The version text is `CF_VERSION_TEXT` in [runtime.c](../src/runtime/runtime.c). 
 `plugin.ini` (`min_framework`) is compared with `CF_FRAMEWORK_ABI`. Both are independent from the major ABIs of the
 [runtime](../include/cicfw/runtime.h) and the [module](../include/cicfw/module.h) contracts, which are still V1.
 
+## 0.12.4 — diagnosis that comes back by itself
+
+- When the ECUs answered and then only errors or silence arrive, the shared diagnosis service opens its session again after a few
+  requests, and looks for the route again if that is not enough. The values used to stay blank until the CIC was restarted.
+
 ## 0.12.3 — engine of the E60 family, menu on 2009 CICs
 
 - The engine ECU is found on cars where another tester than `F7`, `FA` or `F4` reaches it. The search used to end when any body

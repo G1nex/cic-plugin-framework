@@ -38,6 +38,11 @@
 /* No ECU answered yet and the route is not proven (ignition off): look for it again. */
 #define ROUTE_SILENCES 4u
 #define ROUTE_AGAIN_MS 30000u
+/* A session that did answer and now only gives errors or silence is opened again; no answer after that either: new search. */
+#define DEAF_REQUESTS 6u
+#ifndef DEAF_MS
+#define DEAF_MS 5000u
+#endif
 /* F7 is what apps with their own session use; FA reaches the same ECUs. */
 #define SERVICE_TESTER 0xfau
 
@@ -149,6 +154,9 @@ static unsigned char protocol[256]; /* identification it answers, as cf_ident() 
 static unsigned long owner[256];    /* client that defined its dynamic block */
 static CicFwMoipRoutes routes;
 static unsigned silences;
+static unsigned deaf;               /* requests of the main session without an answer since the last one */
+static cicfw_u32 deaf_since;
+static int renewed;                 /* it was opened again for that and nothing has answered yet */
 static int heard;                   /* something answered in this session */
 static int engine_silent;           /* the engine was asked and its route is not known */
 static CicFwMoip second;            /* session of routes.other */
@@ -178,6 +186,11 @@ static int ready(CicFwMoip *m, Answer *a)
         ((!routes.main && !heard && silences >= ROUTE_SILENCES) || (engine_silent && !routes.engine))) {
         cicfw_moip_close(m);
         routes.main = 0;            /* the ignition may be on now */
+    } else if (m->sock >= 0 && deaf >= DEAF_REQUESTS && cicfw_clock_ms() - deaf_since >= DEAF_MS &&
+               (!renewed || cicfw_clock_ms() - searched >= ROUTE_AGAIN_MS)) {
+        cicfw_moip_close(m);
+        if (renewed) routes.main = 0;
+        renewed = 1;
     }
     if (m->sock < 0 && (!was_refused || cicfw_clock_ms() - refused >= REOPEN_MS)) {
         cicfw_moip_close(&second);
@@ -190,7 +203,7 @@ static int ready(CicFwMoip *m, Answer *a)
         }
         was_refused = rc != 0;
         refused = searched = cicfw_clock_ms();
-        silences = 0;
+        silences = deaf = 0;
         heard = engine_silent = 0;
         memset(late, 0, sizeof late);
     }
@@ -222,6 +235,11 @@ static int echoes(const unsigned char *req, const CicFwDiagFrame *f)
     }
 }
 
+static void unanswered(const CicFwMoip *m)
+{
+    if (m != &second && !deaf++) deaf_since = cicfw_clock_ms();
+}
+
 /* One request. A missed reply or a MOST error keeps the session: opening another takes over 2 s. */
 static int exchange(CicFwMoip *m, unsigned target, const unsigned char *req, unsigned n, unsigned timeout,
                     Answer *a, CicFwDiagFrame *f)
@@ -238,6 +256,7 @@ static int exchange(CicFwMoip *m, unsigned target, const unsigned char *req, uns
         if (!r) break;
         if (r < 0 && m->most_error) {
             late[target] = 1;
+            unanswered(m);
             failed(a, CICFW_DIAGC_MOST, "ecu=%02X service=%02X MOST error %02X/%02X", target, req[0], m->most_error, m->most_info);
             return -1;
         }
@@ -252,6 +271,7 @@ static int exchange(CicFwMoip *m, unsigned target, const unsigned char *req, uns
             a->nrc = f->bytes[2];
         } else if (!echoes(req, f)) continue;
         heard = 1;
+        if (m != &second) deaf = renewed = 0;
         if (!routes.main) routes.main = m->tester;
         if (is_engine(target)) { routes.engine = 1; engine_silent = 0; }
         if (ident) {
@@ -262,6 +282,7 @@ static int exchange(CicFwMoip *m, unsigned target, const unsigned char *req, uns
     }
     late[target] = 1;
     ++silences;
+    unanswered(m);
     if (is_engine(target)) engine_silent = 1;
     return 2;
 lost:
@@ -315,7 +336,7 @@ static void run_all(CicFwMoip *m, const Job *j, Answer *a)
         if (f->source < 256u && f->bytes[0] != 0x7f) protocol[f->source] = (unsigned char)cf_ident(req, j->key[2]);
         if (is_engine(f->source)) { routes.engine = 1; engine_silent = 0; }
     }
-    if (n) heard = 1;
+    if (n) { heard = 1; deaf = renewed = 0; }
     if (n && !routes.main) routes.main = m->tester;
     a->result = 0;
     a->nrc = (unsigned)n;
